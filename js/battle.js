@@ -9,6 +9,9 @@
  * coordinates (px from the top of the document); the stick figure, hit words
  * and banners live in screen coordinates (px from the top of the viewport).
  *
+ * Each round the stick figure builds a weapon (sword, hammer, throwing stars,
+ * shield) out of components pulled off the page.
+ *
  * window.LoreBattle.start({ onEnd }) / .stop() / .running() */
 (function () {
   'use strict';
@@ -29,7 +32,7 @@
   var SCROLL_KEYS = { ' ': 1, PageDown: 1, PageUp: 1, Home: 1, End: 1, ArrowUp: 1, ArrowDown: 1 };
 
   var overlay = null, canvas = null, ctx = null, flyEl = null, ballEl = null, layerEl = null,
-    coreEl = null, faceEl = null, pupils = [];
+    coreEl = null, faceEl = null, weaponEl = null, pupils = [];
   var raf = 0, lastTs = 0, vw = 0, vh = 0, scrollX0 = 0, scrollY0 = 0;
   var st = null;
 
@@ -174,34 +177,45 @@
     b.r = Math.max(R0, Math.min(Math.sqrt(b.mass), Math.min(vw, vh) * 0.32));
   }
 
-  function absorb(c) {
-    var b = st.ball;
+  // Take a component off the page: hide it in place and mark it (and any
+  // candidates inside it) as taken. Returns the record needed to restore it.
+  function take(c) {
     measure(c);
-    var cx = c.l + c.w / 2, cy = c.t + c.h / 2;
-    var clone = styledClone(c.el, c.w, c.h);
-    var wrap = div('lore-battle-item', layerEl);
-    wrap.style.width = c.w + 'px';
-    wrap.style.height = c.h + 'px';
-    wrap.appendChild(clone);
-
-    var item = {
-      c: c, wrap: wrap, buried: false,
-      a: Math.atan2(cy - b.y, cx - b.x) - b.angle,
-      d: b.r * rand(0.5, 0.95),
-      tilt: rand(-0.5, 0.5),
-      s: Math.min(1, (b.r * 1.7) / c.size),
-      area: c.w * c.h,
-      rec: hide(c.el)
-    };
-    wrap.style.transform = 'rotate(' + item.a + 'rad) translate(' + item.d + 'px,0) rotate(' +
-      (Math.PI / 2 + item.tilt) + 'rad) scale(' + item.s + ') translate(-50%,-50%)';
-
+    var rec = hide(c.el);
     c.taken = true;
     c.swallowed = [];
     for (var i = 0; i < st.cands.length; i++) {
       var o = st.cands[i];
       if (!o.taken && o !== c && c.el.contains(o.el)) { o.taken = true; c.swallowed.push(o); }
     }
+    return rec;
+  }
+
+  function makeWrap(c, parent) {
+    var wrap = div('lore-battle-item', parent);
+    wrap.style.width = c.w + 'px';
+    wrap.style.height = c.h + 'px';
+    wrap.appendChild(styledClone(c.el, c.w, c.h));
+    return wrap;
+  }
+
+  function placeOnBall(item) {
+    item.wrap.style.transform = 'rotate(' + item.a + 'rad) translate(' + item.d + 'px,0) rotate(' +
+      (Math.PI / 2 + item.tilt) + 'rad) scale(' + item.s + ') translate(-50%,-50%)';
+  }
+
+  // Stick an item (already holding a hidden page component) onto the ball at
+  // page point (px, py).
+  function stick(item, px, py, depth) {
+    var b = st.ball;
+    item.buried = false;
+    item.a = Math.atan2(py - b.y, px - b.x) - b.angle;
+    item.d = b.r * depth;
+    item.tilt = rand(-0.5, 0.5);
+    item.s = Math.min(1, (b.r * 1.15) / item.c.size); // big windows stay close to the ball
+    item.area = item.c.w * item.c.h;
+    layerEl.appendChild(item.wrap);
+    placeOnBall(item);
     b.stuck.push(item);
     // Keep the DOM light: the oldest copies are deep inside the ball anyway.
     if (b.stuck.length - st.buried > MAX_VISIBLE_ITEMS) {
@@ -212,6 +226,12 @@
     }
     b.mass += item.area * GROW + 260;
     sizeBall();
+  }
+
+  function absorb(c) {
+    var rec = take(c);
+    var item = { c: c, wrap: makeWrap(c, layerEl), rec: rec };
+    stick(item, c.l + c.w / 2, c.t + c.h / 2, rand(0.5, 0.95));
   }
 
   function knockOff(n, dir) {
@@ -260,6 +280,194 @@
         }
       }
     }
+  }
+
+  /* ------------------------------------------------------------ weapons */
+
+  // Each round the stick figure yanks components off the page and they fly
+  // into his hand to form a weapon. Parts live in screen coordinates while
+  // held; when the weapon breaks they fly home like knocked-off pieces.
+
+  function aspect(c) { return Math.max(c.w, c.h) / Math.max(1, Math.min(c.w, c.h)); }
+  function isLong(c) { return aspect(c) >= 3.5 && c.size >= 60 && c.size <= 700; }
+  function isChunky(c) { return aspect(c) <= 1.8 && c.size >= 28 && c.size <= 220; }
+  function isSmall(c) { return c.size >= 12 && c.size <= 90; }
+
+  // lx: distance from the hand along the arm; lrot: rotation of the part's
+  // long side relative to the arm; len: on-screen length of the long side.
+  var WEAPONS = {
+    sword: { reach: 150, parts: [
+      { pick: isSmall, len: 48, thick: 16, lx: 6, lrot: Math.PI / 2 },    // cross-guard
+      { pick: isLong, len: 180, thick: 18, lx: 100, lrot: 0 }             // blade
+    ] },
+    hammer: { reach: 120, parts: [
+      { pick: isLong, len: 120, thick: 14, lx: 56, lrot: 0 },             // handle
+      { pick: isChunky, len: 84, thick: 56, lx: 124, lrot: Math.PI / 2 }  // head
+    ] },
+    stars: { reach: 320, parts: [0, 1, 2, 3, 4].map(function (i) {
+      return { pick: isSmall, len: 36, thick: 18, lx: 8, ly: (i - 2) * 6, lrot: 0 };
+    }) },
+    shield: { reach: 0, parts: [
+      { pick: isLong, len: 160, thick: 44, lx: 24, lrot: Math.PI / 2 }    // held upright
+    ] }
+  };
+
+  // Nearest untaken component that fits; onScreenOnly limits it to ones the
+  // visitor can see get pulled off the page.
+  function pickPart(test, onScreenOnly) {
+    var best = null, bestD = Infinity, fx = st.fig.x, fy = pageGround() - 60;
+    for (var i = 0; i < st.cands.length; i++) {
+      var c = st.cands[i];
+      if (c.taken || !test(c)) continue;
+      if (onScreenOnly && !(c.t + c.h > st.camY && c.t < st.camY + vh)) continue;
+      var dx = c.l + c.w / 2 - fx, dy = c.t + c.h / 2 - fy, d = dx * dx + dy * dy;
+      if (d < bestD) { bestD = d; best = c; }
+    }
+    return best;
+  }
+
+  // Late in the fight the ball has eaten most of the page, so the figure
+  // rips a fitting piece back off the ball instead. Returns its screen pose.
+  function stealFromBall(test) {
+    var b = st.ball, pick = -1, i;
+    for (i = b.stuck.length - 1; i >= st.buried && i >= b.stuck.length - 40; i--) {
+      if (test(b.stuck[i].c)) { pick = i; break; }
+    }
+    if (pick < 0 && b.stuck.length > st.buried) pick = b.stuck.length - 1;
+    if (pick < 0) return null;
+    var it = b.stuck.splice(pick, 1)[0], ang = b.angle + it.a;
+    b.mass = Math.max(R0 * R0, b.mass - it.area * GROW - 260);
+    sizeBall();
+    return {
+      c: it.c, rec: it.rec, wrap: it.wrap, rot: ang + Math.PI / 2 + it.tilt, s: it.s,
+      x: b.x + Math.cos(ang) * it.d, y: b.y - st.camY + Math.sin(ang) * it.d
+    };
+  }
+
+  // A source for one weapon part: on-screen page component, else a piece of
+  // the ball, else anything left on the page.
+  function sourcePart(test) {
+    var c = pickPart(test, true) || pickPart(isSmall, true);
+    if (!c) {
+      var stolen = stealFromBall(test);
+      if (stolen) { weaponEl.appendChild(stolen.wrap); return stolen; }
+      c = pickPart(test, false) || pickPart(isSmall, false);
+    }
+    if (!c) return null;
+    var rec = take(c);
+    return {
+      c: c, rec: rec, wrap: makeWrap(c, weaponEl), rot: 0, s: 1,
+      x: c.l + c.w / 2, y: c.t + c.h / 2 - st.camY
+    };
+  }
+
+  function armWeapon(kind) {
+    var spec = WEAPONS[kind];
+    if (st.weapon) breakWeapon();
+    st.weapon = { kind: kind, reach: spec.reach, parts: [] };
+    spec.parts.forEach(function (ps, i) {
+      var src = sourcePart(ps.pick);
+      if (!src) return; // nothing left anywhere: fight with less
+      var c = src.c;
+      // Scale the long side to the part's length; stretch the short side
+      // only as much as needed to keep thin parts (text lines) readable.
+      var wide = c.w >= c.h, along = Math.min(3, ps.len / c.size);
+      var across = Math.max(along, Math.min(4, ps.thick / Math.max(1, Math.min(c.w, c.h))));
+      src.wrap.classList.add('lore-battle-weapon');
+      st.weapon.parts.push({
+        c: c, rec: src.rec, wrap: src.wrap, mode: 'arming', t: -i * 0.12,
+        lx: ps.lx, ly: ps.ly || 0, lrot: ps.lrot + (wide ? 0 : Math.PI / 2),
+        sx: wide ? along : across, sy: wide ? across : along,
+        from: { x: src.x, y: src.y, rot: src.rot, s: src.s },
+        x: src.x, y: src.y, rot: src.rot, curX: src.s, curY: src.s
+      });
+    });
+  }
+
+  // Right hand position (screen) and arm direction for the current pose.
+  function handInfo() {
+    var f = st.fig, a = poseAngles(f.pose, st.t);
+    var cl = Math.cos(a.lean), sl = Math.sin(a.lean);
+    var bx = Math.sin(a.armR) * 28, by = -32 + Math.cos(a.armR) * 28;
+    var dx = Math.sin(a.armR), dy = Math.cos(a.armR);
+    return {
+      x: f.x + (bx * cl - by * sl) * F,
+      y: groundY() - 36 * F - f.lift + (bx * sl + by * cl) * F,
+      ang: Math.atan2(dx * sl + dy * cl, dx * cl - dy * sl)
+    };
+  }
+
+  // Let go of a part: it tumbles, then flies home and the page shows it again.
+  function release(p, dir) {
+    p.wrap.classList.remove('lore-battle-weapon');
+    var w = st.weapon, i = w ? w.parts.indexOf(p) : -1;
+    if (i >= 0) w.parts.splice(i, 1);
+    st.flying.push({
+      it: p, mode: 'fly', t: 0, x: p.x, y: p.y + st.camY, rot: p.rot, s: Math.min(p.curX, p.curY),
+      vx: dir * rand(150, 450), vy: rand(-620, -300), spin: rand(-9, 9)
+    });
+  }
+
+  function breakWeapon() {
+    if (!st.weapon) return;
+    st.weapon.parts.slice().forEach(function (p) { if (p.mode !== 'thrown') release(p, Math.random() < 0.7 ? 1 : -1); });
+  }
+
+  function throwStar() {
+    var w = st.weapon;
+    if (!w) return;
+    for (var i = 0; i < w.parts.length; i++) {
+      var p = w.parts[i];
+      if (p.mode === 'arming' || p.mode === 'held') { p.mode = 'thrown'; p.t = 0; return; }
+    }
+  }
+
+  function stepWeapon(dt) {
+    var w = st.weapon;
+    if (!w) return;
+    var h = handInfo(), b = st.ball;
+    w.parts.slice().forEach(function (p) {
+      p.t += dt;
+      if (p.t < 0) return; // staggered pick-up
+      if (p.mode === 'thrown') {
+        // Homes in on the ball; on impact knocks a piece off and bounces away.
+        var dx = b.x - p.x, dy = b.y - st.camY - p.y, d = Math.sqrt(dx * dx + dy * dy) || 1;
+        p.x += dx / d * 1400 * dt; p.y += dy / d * 1400 * dt; p.rot += 18 * dt;
+        if (d < b.r * 0.85 + 10 || p.t > 2) {
+          knockOff(1, 1);
+          pop('PEW', p.x, p.y - 30, '#7fe0ff', 22);
+          shake(5);
+          b.vx += 160;
+          release(p, -1);
+        }
+        return;
+      }
+      var tx = h.x + Math.cos(h.ang) * p.lx - Math.sin(h.ang) * p.ly;
+      var ty = h.y + Math.sin(h.ang) * p.lx + Math.cos(h.ang) * p.ly;
+      var trot = h.ang + p.lrot;
+      if (p.mode === 'arming') {
+        var k = easeInOut(clamp(p.t / 0.6, 0, 1));
+        p.x = p.from.x + (tx - p.from.x) * k;
+        p.y = p.from.y + (ty - p.from.y) * k;
+        p.rot = p.from.rot + (trot - p.from.rot) * k;
+        p.curX = p.from.s + (p.sx - p.from.s) * k;
+        p.curY = p.from.s + (p.sy - p.from.s) * k;
+        if (p.t >= 0.6) p.mode = 'held';
+      } else {
+        p.x = tx; p.y = ty; p.rot = trot; p.curX = p.sx; p.curY = p.sy;
+      }
+    });
+    if (!w.parts.length) st.weapon = null;
+  }
+
+  // The ball rolls over the shield too.
+  function feedWeaponToBall() {
+    if (!st.weapon) return;
+    st.weapon.parts.slice().forEach(function (p) {
+      p.wrap.classList.remove('lore-battle-weapon');
+      stick({ c: p.c, wrap: p.wrap, rec: p.rec }, p.x, p.y + st.camY, 0.9);
+    });
+    st.weapon = null;
   }
 
   function touching(c) {
@@ -336,7 +544,10 @@
     st.camMoving = Math.abs(delta) > 40;
   }
 
-  function contactPoint() { return { x: st.fig.x + 30 * F + st.ball.r, y: pageGround() - st.ball.r }; }
+  function contactPoint() {
+    var reach = st.weapon ? st.weapon.reach : 0;
+    return { x: st.fig.x + 30 * F + st.ball.r + reach, y: pageGround() - st.ball.r };
+  }
 
   function charge(dt) {
     var p = contactPoint();
@@ -370,13 +581,15 @@
     };
   }
 
-  function chargePhase() {
+  function chargePhase(kind) {
     return {
       d: 3.5,
-      enter: function () { st.follow = false; st.fig.pose = 'idle'; },
+      enter: function () { st.follow = false; armWeapon(kind); st.fig.pose = 'guard'; },
       update: function (dt) { return charge(dt); }
     };
   }
+
+  function attack(pose) { st.fig.pose = pose; st.fig.attackT = 0; }
 
   // Each phase: d (seconds) or update() returning true to finish early.
   function buildScript() {
@@ -392,24 +605,32 @@
         } },
       foragePhase(1.2, function () { st.fig.pose = 'idle'; banner('ROUND 1 · FIGHT!', 1.2); }),
       foragePhase(6.5),
-      chargePhase(),
-      { d: 0.6, enter: function () { st.fig.pose = 'kick'; st.fig.poseT = 0.4; hit('POW!', '#e3b341', 4); },
+      chargePhase('sword'),
+      { d: 0.9, enter: function () {
+          attack('swing');
+          later(0.18, function () { hit('SLASH!', '#e3b341', 4); });
+          later(0.5, breakWeapon);
+          later(0.6, function () { st.fig.pose = 'idle'; });
+        },
         update: function (dt) { forage(dt); } },
 
       foragePhase(7, function () { st.gate = 2.8; banner('ROUND 2', 1.2); }),
-      chargePhase(),
-      { d: 0.8, enter: function () {
-          st.fig.pose = 'punch'; st.fig.poseT = 0.6; hit('BAM!', '#ff8bd0', 3);
-          later(0.3, function () { pop('WHAP!', st.fig.x + 150, groundY() - 140, '#7fe0ff', 40); knockOff(3, 1); shake(8); });
+      chargePhase('hammer'),
+      { d: 1.0, enter: function () {
+          attack('smash');
+          later(0.3, function () { hit('BONK!', '#ff8bd0', 5); });
+          later(0.65, breakWeapon);
+          later(0.75, function () { st.fig.pose = 'idle'; });
         },
         update: function (dt) { forage(dt); } },
 
       foragePhase(7, function () { st.gate = 3.5; banner('ROUND 3', 1.2); }),
-      chargePhase(),
-      { d: 0.9, enter: function () {
-          st.fig.pose = 'kick'; st.fig.poseT = 0.5; hit('KAPOW!', '#7ee787', 5);
-          later(0.45, function () { st.fig.pose = 'taunt'; });
-          later(1.6, function () { if (st.fig.pose === 'taunt') st.fig.pose = 'idle'; });
+      chargePhase('stars'),
+      { d: 1.6, enter: function () {
+          attack('throw');
+          for (var i = 0; i < 5; i++) later(0.08 + i * 0.22, throwStar);
+          later(1.3, function () { pop('KAPOW!', st.fig.x + 150, groundY() - 200, '#7ee787'); shake(10); st.fig.pose = 'taunt'; });
+          later(2.4, function () { if (st.fig.pose === 'taunt') st.fig.pose = 'idle'; });
         },
         update: function (dt) { forage(dt); } },
 
@@ -418,14 +639,17 @@
         banner('FINAL ROUND', 1.2);
         later(7.0, function () { pop('uh oh', st.fig.x, groundY() - 150, '#fbfaf6', 26); });
       }),
-      { d: 4.0, enter: function () { st.follow = false; st.fig.pose = 'idle'; },
+      // Wind-up: the ball backs off across the screen while he raises a shield.
+      { d: 1.4, enter: function () { st.follow = false; armWeapon('shield'); st.fig.pose = 'block'; },
+        update: function (dt) { steer(vw - st.ball.r * 0.6, pageGround() - st.ball.r, 520, dt, false); } },
+      { d: 4.0,
         update: function (dt) {
           var b = st.ball, f = st.fig;
           steer(f.x - 80, pageGround() - b.r, 640 + b.r * 2, dt, false);
           var bx = b.x, by = b.y - st.camY; // ball in screen coordinates
-          if (!f.stuck && f.pose !== 'jump' && bx - b.r < f.x + 140) { f.pose = 'jump'; f.jumpT = 0; }
-          if (!f.stuck && bx - b.r < f.x + 12 * F) {
+          if (!f.stuck && bx - b.r < f.x + 12 * F + 24) {
             var hipY = groundY() - 36 * F - f.lift;
+            feedWeaponToBall();
             f.stuck = { a: Math.atan2(hipY - by, f.x - bx) - b.angle };
             f.pose = 'flail';
             pop('K.O.!', vw / 2, vh * 0.32, '#e3b341', 72);
@@ -475,7 +699,9 @@
     if (f.pose === 'jump') { f.jumpT += dt; f.lift = Math.max(0, Math.sin(Math.min(f.jumpT / 0.6, 1) * Math.PI) * 120); }
     else if (!f.stuck) f.lift = 0;
 
+    f.attackT += dt;
     if (ballEl.style.display !== 'none') collect();
+    stepWeapon(dt);
     stepFlying(dt);
 
     for (var m = st.pops.length - 1; m >= 0; m--) {
@@ -497,6 +723,14 @@
     for (var i = 0; i < pupils.length; i++) pupils[i].style.transform = 'translate(' + lx + 'em,' + ly + 'em)';
   }
 
+  function renderWeapon() {
+    if (!st.weapon) return;
+    st.weapon.parts.forEach(function (p) {
+      p.wrap.style.transform = 'translate(' + (p.x + st.shakeX) + 'px,' + (p.y + st.shakeY) + 'px) rotate(' +
+        p.rot + 'rad) scale(' + p.curX + ',' + p.curY + ') translate(-50%,-50%)';
+    });
+  }
+
   function renderFlying() {
     for (var i = 0; i < st.flying.length; i++) {
       var f = st.flying[i];
@@ -512,8 +746,11 @@
     return [x1, y1];
   }
 
-  function drawStick(pose, t) {
+  // Joint angles for a pose. Angle 0 points straight down, PI/2 points right
+  // (toward the ball), PI points straight up.
+  function poseAngles(pose, t) {
     var legL = 0, legR = 0, armL = 0, armR = 0, kneeL = 0, kneeR = 0, lean = 0;
+    var at = st ? st.fig.attackT : 0, kind = st && st.weapon ? st.weapon.kind : '';
     if (pose === 'walk') {
       var w = Math.sin(t * 12);
       legL = w * 0.6; legR = -w * 0.6; armL = -w * 0.7; armR = w * 0.7;
@@ -532,7 +769,30 @@
       var fl = t * 22;
       legL = -0.5 + Math.sin(fl) * 0.8; legR = 0.5 + Math.cos(fl) * 0.8;
       armL = -2.2 + Math.sin(fl * 1.3) * 0.9; armR = 2.2 + Math.cos(fl * 1.1) * 0.9;
+    } else if (pose === 'guard') {
+      // Weapon up and ready; throwing stars are cocked behind the head.
+      legL = -0.45; legR = 0.45; kneeL = 0.3; kneeR = -0.2; armL = 1.9;
+      armR = kind === 'stars' ? 2.8 : 2.35 + Math.sin(t * 5) * 0.08;
+    } else if (pose === 'swing') {
+      var sp = easeInOut(clamp(at / 0.22, 0, 1));
+      legL = -0.5; legR = 0.7; armL = -1.2; armR = 2.95 + (0.75 - 2.95) * sp; lean = 0.25 * sp;
+    } else if (pose === 'smash') {
+      var up = clamp(at / 0.18, 0, 1), down = easeInOut(clamp((at - 0.18) / 0.14, 0, 1));
+      legL = -0.5; legR = 0.6; armL = 2.0;
+      armR = at < 0.18 ? 2.35 + (3.5 - 2.35) * up : 3.5 + (1.1 - 3.5) * down;
+      lean = at < 0.18 ? -0.15 * up : -0.15 + 0.45 * down;
+    } else if (pose === 'throw') {
+      var cyc = (at % 0.22) / 0.22;
+      legL = -0.5; legR = 0.5; armL = 1.3; armR = 2.9 - 1.7 * cyc; lean = 0.12;
+    } else if (pose === 'block') {
+      legL = -0.6; legR = 0.3; kneeL = 0.4; armL = 1.5; armR = 1.75; lean = -0.12;
     }
+    return { legL: legL, legR: legR, armL: armL, armR: armR, kneeL: kneeL, kneeR: kneeR, lean: lean };
+  }
+
+  function drawStick(pose, t) {
+    var a = poseAngles(pose, t);
+    var legL = a.legL, legR = a.legR, armL = a.armL, armR = a.armR, kneeL = a.kneeL, kneeR = a.kneeR, lean = a.lean;
     ctx.lineCap = 'round';
     // Ink outline first, then a light core, so the figure reads on both the
     // lavender desktop and the dark terminal windows.
@@ -605,6 +865,7 @@
     st.shakeY = st.shake > 0.3 ? rand(-st.shake, st.shake) : 0;
     renderBall();
     renderFlying();
+    renderWeapon();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -669,9 +930,11 @@
     });
     canvas = document.createElement('canvas');
     overlay.appendChild(canvas);
+    weaponEl = div('lore-battle-fly', overlay); // held weapons draw over the figure
     // Copies of page elements must never take focus or clicks.
     flyEl.setAttribute('inert', '');
     ballEl.setAttribute('inert', '');
+    weaponEl.setAttribute('inert', '');
     overlay.addEventListener('click', stop);
     // Mounted on <html>, not <body>: the CRT boot animation transforms <body>,
     // which would also squash a fixed overlay inside it.
@@ -689,7 +952,8 @@
       t: 0, phase: 0, shake: 0, shakeX: 0, shakeY: 0, banner: null, gate: 2.2,
       camY: scrollY0, follow: false, camMoving: false,
       ball: { x: vw + 60, y: scrollY0 + groundY() - R0, r: R0, mass: R0 * R0, vx: -260, vy: 0, angle: 0, stuck: [] },
-      fig: { x: -60, pose: 'walk', poseT: 0, lift: 0, jumpT: 0, stuck: null },
+      fig: { x: -60, pose: 'walk', poseT: 0, lift: 0, jumpT: 0, attackT: 0, stuck: null },
+      weapon: null,
       cands: [], hidden: [], flying: [], pops: [], later: [], buried: 0,
       target: null, retarget: 0,
       onEnd: opts && typeof opts.onEnd === 'function' ? opts.onEnd : null
@@ -721,7 +985,7 @@
       if (Math.abs(window.scrollY - scrollY0) > 0.5) scrollToY(scrollY0);
     }
     if (overlay) overlay.remove();
-    overlay = canvas = ctx = flyEl = ballEl = layerEl = coreEl = faceEl = null;
+    overlay = canvas = ctx = flyEl = ballEl = layerEl = coreEl = faceEl = weaponEl = null;
     pupils = [];
     st = null;
     if (onEnd) { try { onEnd(); } catch (e) { /* never let a caller break cleanup */ } }

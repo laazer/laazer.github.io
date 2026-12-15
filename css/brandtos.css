@@ -735,6 +735,12 @@ html.game-open { overflow: hidden; }
 .lore-battle-layer,
 .lore-battle-face { position: absolute; left: 0; top: 0; width: 0; height: 0; }
 .lore-battle-item { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+/* components the stick figure is wielding: outlined so they read as weapons */
+.lore-battle-weapon > * {
+  /* !important: the copy carries the original's computed styles inline */
+  outline: 2px solid #e3b341 !important;
+  box-shadow: 0 0 0 4px rgba(28,26,46,.85), 0 0 14px rgba(227,179,65,.7) !important;
+}
 .lore-battle-core {
   position: absolute;
   left: 0;
