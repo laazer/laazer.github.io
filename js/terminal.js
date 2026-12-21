@@ -901,23 +901,42 @@
   function cheatUnlocked() {
     var on = !cheatActive;
     cheatActive = on;
-    setCrt(on);
     if (arcade) arcade.setCheat(on);
     if (on) {
-      if (!prefersReducedMotion()) {
+      toast('★ CHEAT CODE ACCEPTED — 30 LIVES ★');
+      print('★ cheat code accepted. breakout now starts with 30 lives.', 'term-cheat');
+      // CRT is the fight's look: on for the battle, back to normal after it
+      // ends or is skipped. The battle scans the page before the boot
+      // animation squashes it.
+      if (startBattle(function () { setCrt(false); })) {
+        setCrt(true);
         document.documentElement.classList.remove('crt-boot');
         void document.documentElement.offsetWidth; // restart the animation
         document.documentElement.classList.add('crt-boot');
         setTimeout(function () { document.documentElement.classList.remove('crt-boot'); }, 1200);
       }
-      toast('★ CHEAT CODE ACCEPTED — 30 LIVES ★');
-      print('★ cheat code accepted. CRT mode engaged; breakout now starts with 30 lives.', 'term-cheat');
-      print('enter the code again (or run `crt`) to switch back.', 'term-dim');
+      print('enter the code again to turn cheats off.', 'term-dim');
     } else {
+      setCrt(false);
       toast('CHEATS OFF');
-      print('cheats disabled. CRT mode off.', 'term-dim');
+      print('cheats disabled.', 'term-dim');
     }
   }
+
+  // Stick figure vs. the rolling ball (js/battle.js). Skipped when the
+  // visitor asks for reduced motion. Returns whether a fight started.
+  function startBattle(onEnd) {
+    if (!window.LoreBattle) return false;
+    if (prefersReducedMotion()) {
+      print('(a fight broke out, but reduced motion is on. the ball won.)', 'term-dim');
+      return false;
+    }
+    if (!window.LoreBattle.start({ onEnd: onEnd })) return false;
+    print('a challenger approaches… esc or click to skip.', 'term-dim');
+    return true;
+  }
+
+  COMMANDS.fight = { hidden: true, run: function () { startBattle(); } };
 
   COMMANDS.crt = {
     hidden: true,

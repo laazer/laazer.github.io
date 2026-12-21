@@ -714,6 +714,76 @@ html.game-open { overflow: hidden; }
 }
 @keyframes toast-in { from { transform: translate(-50%, -12px); opacity: 0; } }
 
+/* battle.js: full-screen cheat-code fight over the live page; sits under the
+   toast and CRT lines. Copies of absorbed page elements ride on the ball. */
+.lore-battle {
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+  overflow: hidden;
+  cursor: pointer;
+}
+.lore-battle canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.lore-battle-fly,
+.lore-battle-ball,
+.lore-battle-layer,
+.lore-battle-face { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.lore-battle-item { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+/* components the stick figure is wielding: outlined so they read as weapons */
+.lore-battle-weapon > * {
+  /* !important: the copy carries the original's computed styles inline */
+  outline: 2px solid #e3b341 !important;
+  box-shadow: 0 0 0 4px rgba(28,26,46,.85), 0 0 14px rgba(227,179,65,.7) !important;
+}
+.lore-battle-core {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 3px solid var(--ink);
+  background: repeating-conic-gradient(#d2a8ff 0 30deg, #b993f2 30deg 60deg);
+  box-shadow: 0 0 0 3px rgba(251,250,246,.6);
+}
+.lore-battle-eye {
+  position: absolute;
+  top: -.34em;
+  width: .26em;
+  height: .26em;
+  border-radius: 50%;
+  background: #fbfaf6;
+  border: 2px solid var(--ink);
+  box-sizing: border-box;
+}
+.lore-battle-eye--l { left: -.36em; }
+.lore-battle-eye--r { left: .1em; }
+.lore-battle-pupil {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: .12em;
+  height: .12em;
+  margin: -.06em 0 0 -.06em;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.lore-battle-brow {
+  position: absolute;
+  top: -.44em;
+  width: .32em;
+  height: .06em;
+  min-height: 3px;
+  background: var(--ink);
+}
+.lore-battle-brow--l { left: -.4em; transform: rotate(22deg); }
+.lore-battle-brow--r { left: .08em; transform: rotate(-22deg); }
+
 html.crt body::after {
   content: "";
   position: fixed;
